@@ -69,6 +69,7 @@ func (w *Workspace) cancelQueuedLocked(q *qop) error {
 	if q.SHA256 != "" {
 		w.store.Unpin(q.SHA256)
 	}
+	os.Remove(w.progressPath(q.Op))
 	w.removeQueuedLocked(q)
 	return nil
 }
@@ -530,6 +531,9 @@ func (w *Workspace) failLocked(q *qop, err error) {
 	logx.Printf("the server did not take %s %s: %v", q.Kind, q.Path, err)
 	if e := w.j.Fail(q.Op, logx.Redact(err.Error())); e != nil {
 		logx.Printf("writing the journal failed: %v", e)
+	} else {
+		// sync sends a refused file again as a new operation, with an upload of its own.
+		os.Remove(w.progressPath(q.Op))
 	}
 	w.removeQueuedLocked(q)
 	w.failed++

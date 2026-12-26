@@ -50,7 +50,13 @@ eval "$(docker compose -f compose.quickstart.yml exec -T engine node dist/starte
 docker compose -f compose.quickstart.yml exec -T engine node dist/starter/main.js demo             # the core loop, end to end
 ```
 
-`scripts/install.sh` does the clone and the `up` without Git: `curl -fsSL https://raw.githubusercontent.com/mirabase/mirabase/main/scripts/install.sh | sh` downloads the latest release into `./mirabase` (`MIRABASE_DIR`, `MIRABASE_VERSION` choose another place or release), pulls the release's published engine image, starts the starter and prints the `eval` and demo lines. It checks Docker and Compose first, does not use `sudo`, and refuses a directory that holds something else. Run it again in the same place to start the install, or with a newer `MIRABASE_VERSION` to [upgrade](#upgrading) it.
+Now ask a question about one of your files. The file is saved and indexed in the default Space, and you get the closest passages with their file and version. With a model connected, you get a cited answer. (`try` is in releases after 0.12.0.)
+
+```bash
+./scripts/self-host.sh try FILE "QUESTION"
+```
+
+`scripts/install.sh` does the clone and the `up` without Git: `curl -fsSL https://raw.githubusercontent.com/mirabase/mirabase/main/scripts/install.sh | sh` downloads the latest release into `./mirabase` (`MIRABASE_DIR`, `MIRABASE_VERSION` choose another place or release), pulls the release's published engine image, starts the starter and prints the commands to run next. It checks Docker and Compose first, does not use `sudo`, and refuses a directory that holds something else. Run it again in the same place to start the install, or with a newer `MIRABASE_VERSION` to [upgrade](#upgrading) it.
 
 The first `up` pulls the published engine image (about 600 MB to download: a minute on a fast connection, longer on a slow one) and downloads the embedding model once (610 MiB; `docker compose -f compose.quickstart.yml logs -f embed-model` shows the progress). A coding agent should run `up` in the background and poll: a command that times out has not failed. To run the engine built from your checkout instead, set `MIRABASE_IMAGE=mirabase-engine:local` and add `--build`: the build downloads the parsing tools (ffmpeg, LibreOffice, fonts) and takes about 6 to 15 minutes, depending on the machine and the network ([Sizing](#sizing)). Later starts take about 15 seconds. The demo writes a file, edits it, shows its history and searches for the edited text. What follows depends on the [language model](#a-model-for-answers-and-memories); the starter connects none by default:
 
@@ -88,6 +94,7 @@ The `mirabase/mirabase` image runs the same starter in one container: the engine
 docker run -d --name mirabase -p 127.0.0.1:4010:4010 -v mirabase-data:/var/lib/mirabase mirabase/mirabase:<version>
 docker logs -f mirabase                                               # wait for "Mirabase is ready", then Ctrl-C
 docker exec mirabase node /app/dist/starter/main.js demo              # optional, writes and edits /demo/launch.md
+docker exec -i mirabase node /app/dist/starter/main.js try --name FILE "QUESTION" < FILE   # your own file; releases after 0.12.0
 eval "$(docker exec mirabase /opt/mirabase/all-in-one/start.sh env)"  # MIRABASE_API_URL and the root key
 ```
 
@@ -890,6 +897,17 @@ Request logs of the API are also kept in the database for
   never undone. If several edits of one file were dropped, it takes only the newest. It can be run again. Look at the
   list first: people may have worked with the older text since. In the all-in-one container, prefix the command with
   the start script, as shown [above](#the-all-in-one-image).
+- **The hourly cleanup.** Once an hour a worker process runs the cleanup steps (the history, processing records and
+  storage reconciliation above, and the other tables with a retention time) one after another. Each step has its own
+  time limit, 5 to 30 minutes, and a step that fails or takes too long does not keep the others from running; what is
+  left is done in later runs. The passes over all files and all Spaces go on where they stopped, also after a restart.
+  For each step the worker's `/metrics` has `mirabase_retention_step_runs_total` (`outcome` is `succeeded`, `failed`,
+  `timed_out`, `stopped` or `skipped`), `mirabase_retention_step_rows_total` and
+  `mirabase_retention_step_duration_seconds`. If a step is repeatedly `failed` or `timed_out`, check the worker log.
+  `skipped` means the step is still running from an earlier run. It may be slow and still finish: the
+  `retention.step_ended_late` log line shows when it ended. If `skipped` repeats and that line does not appear, the step
+  is hung and its table is no longer being cleaned, so restart the worker. The alert
+  `MirabaseRetentionStepNotFinishing` covers all three ([Monitoring](monitoring.md#maintenance)).
 - **Originals left in the object store.** `node dist/ops/unreferenced-objects-cli.js` compares the object store with the
   database and lists the objects that no row names any more, for example originals that a permanent deletion missed.
   It only reads: it needs `MIRABASE_MIGRATION_DATABASE_URL`, the engine's object store settings and the right to list
@@ -957,6 +975,8 @@ Version the bucket (the AWS template does) and keep its history at least as long
 On the starter and the one-machine Compose stack those steps are a few commands. On the one-machine stack, read "The vector index and the object store" below before you run them: a release that moves Qdrant to a newer minor version needs a step first. From the second release on, a release's Compose files name its published image, so an upgrade does not build anything.
 
 **Look at `.env` first.** `docker compose` starts the image that `MIRABASE_IMAGE` names, whatever release you check out. If `.env` has that line (the Docker Hub line of the [README](../README.md) is one), `pull` and `up` keep the old engine: after the backup below, change the line to the new version, for example `MIRABASE_IMAGE=docker.io/mirabase/mirabase-engine:X.Y.Z`, or remove it to use the image the release names.
+
+**Starter: `MIRABASE_WORKERS` and `MIRABASE_DB_POOL_SIZE`.** Up to 0.12.0, the starter ignored both in `.env`. Later releases read them with the same defaults (2 and 12). Before upgrading, check those values or remove the lines. The pool must be at least the worker count plus 6. If `MIRABASE_MEDIA_WORKERS` or `MIRABASE_ENRICH_WORKERS` is set, it must be at least the sum of all three worker counts plus 4 (if one of those two is unset, it counts as 1). With a smaller pool, the engine does not start and its message names the setting to change.
 
 ```bash
 ./scripts/self-host.sh backup                 # step 3 (add --starter for the starter)

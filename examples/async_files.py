@@ -37,7 +37,7 @@ async def main() -> None:
         paths = [node["path"] async for node in mb.tree(FOLDER)]
         print("folder contents:", paths)
 
-        hits = await mb.search("when do nightly backups run?")
+        hits = await mb.search("when do nightly backups run?", path=FOLDER)
         if hits:
             best = hits[0]
             print("top hit:", best["path"])
